@@ -144,6 +144,34 @@ repeated-value := value that is repeated, using a fixed-width of round-up-to-nex
    specifications, but longer runs were not readable by the most common Parquet
    implementations so, in practice, were not safe for Parquet writers to emit.
 
+#### Encoding and decoding procedure
+
+The bit width is fixed for the complete encoded stream and is supplied by the
+context in which the encoding is used. An encoder can choose either run type for
+each consecutive part of the input. A run header is written as an unsigned
+ULEB-128 value; its least significant bit identifies the run type and the
+remaining bits contain its length:
+
+* For an RLE run, `header >> 1` is the number of values. Write the repeated
+  value once, using `ceil(bit-width / 8)` little-endian bytes. The unused high
+  bits in the last byte are zero.
+* For a bit-packed run, `header >> 1` is the number of groups. Each group has
+  eight values, so the run contains `(header >> 1) * 8` values. Pack the values
+  consecutively into `bit-width * (header >> 1)` bytes using the bit order
+  described above. A bit-packed run therefore always has a value count that is
+  a multiple of eight.
+
+To decode a stream, read a header, inspect its low bit, and then read and expand
+the corresponding payload. Continue until the expected number of values has
+been produced. If the encoding is length-prefixed, the reader must also remain
+within the declared encoded-data length and consume exactly that many bytes;
+the length is a byte boundary, not a value count. A reader must reject a
+truncated varint or payload, a zero run length, a run that exceeds the expected
+value count, or a run whose length is outside the range stated above. When the
+bit width is zero, an RLE payload has zero bytes and every decoded value is
+zero; a bit-packed payload likewise has no value bytes, but still represents
+the number of values indicated by its header.
+
 
 Note that the RLE encoding method is only supported for the following types of
 data:
